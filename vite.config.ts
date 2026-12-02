@@ -9,15 +9,15 @@ export default defineConfig({
       registerType: 'autoUpdate',
       workbox: {
         // Cache exercise photos too, so the app works with no signal at the gym.
-        globPatterns: ['**/*.{js,css,html,svg,png,jpg,woff2}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,jpg}'],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
       },
       manifest: {
         name: 'Gym',
         short_name: 'Gym',
         description: 'Tells you exactly what to do at the gym, step by step.',
-        theme_color: '#ececee',
-        background_color: '#ececee',
+        theme_color: '#ffffff',
+        background_color: '#ffffff',
         display: 'standalone',
         orientation: 'portrait',
         icons: [

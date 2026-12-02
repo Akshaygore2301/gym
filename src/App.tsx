@@ -29,7 +29,7 @@ export default function App() {
   const { settings } = state
   let screen
   if (!settings) {
-    screen = <Setup onDone={(s) => update((st) => saveSettings(st, s))} />
+    screen = <Setup onDone={(s) => update((st) => saveSettings(st, s))} onInfo={setInfoId} />
   } else if (view === 'settings') {
     screen = <SettingsScreen state={state} settings={settings} update={update} onBack={() => setView('today')} />
   } else if (view === 'run' && state.active) {

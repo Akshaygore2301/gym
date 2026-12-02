@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { EQUIPMENT_GROUPS, type EquipmentId } from '../data/equipment'
-import { DaysPicker, KitPicker, LevelPicker } from '../components/Pickers'
+import { BodyInput, DaysPicker, ExperiencePicker, KitPicker } from '../components/Pickers'
 import { Icon } from '../components/Icon'
 import { splitName } from '../data/workouts'
 import { Stepper } from '../components/Stepper'
@@ -23,6 +23,7 @@ export function SettingsScreen({ state, settings, update, onBack }: Props) {
   const toggleEquipment = (id: EquipmentId) =>
     setSettings({ missing: missing.includes(id) ? missing.filter((m) => m !== id) : [...missing, id] })
   const setSettings = (patch: Partial<Settings>) => update((s) => saveSettings(s, { ...settings, ...patch }))
+  const body = settings.body ?? { kg: 70, cm: 170 }
 
   const exportBackup = () => {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' })
@@ -57,9 +58,16 @@ export function SettingsScreen({ state, settings, update, onBack }: Props) {
       </header>
 
       <section className="card">
-        <h2>Level</h2>
-        <LevelPicker value={settings.level}
-          onChange={(level) => level !== settings.level && confirm('Change level? Your plan restarts at its first stage.') && setSettings({ level })} />
+        <h2>Trained before?</h2>
+        <ExperiencePicker value={settings.experience}
+          onChange={(experience) => experience !== settings.experience
+            && confirm('Change this? Your plan restarts at the matching stage.') && setSettings({ experience })} />
+      </section>
+
+      <section className="card">
+        <h2>Body</h2>
+        <BodyInput label="Weight" unit="kg" value={body.kg} min={30} max={200} onChange={(kg) => setSettings({ body: { ...body, kg } })} />
+        <BodyInput label="Height" unit="cm" value={body.cm} min={120} max={220} onChange={(cm) => setSettings({ body: { ...body, cm } })} />
       </section>
 
       <section className="card">
@@ -95,7 +103,7 @@ export function SettingsScreen({ state, settings, update, onBack }: Props) {
               </div>
             </div>
           ))}
-        <button type="button" className="btn btn-ghost" onClick={() => setShowEquipment((v) => !v)}>
+        <button type="button" className="btn" onClick={() => setShowEquipment((v) => !v)}>
           {showEquipment ? 'Done' : 'Edit'}
         </button>
       </section>
@@ -129,10 +137,10 @@ export function SettingsScreen({ state, settings, update, onBack }: Props) {
         <h2>Backup</h2>
         <p className="muted">Data lives only on this phone.</p>
         <div className="row">
-          <button type="button" className="btn btn-ghost" onClick={exportBackup}>
+          <button type="button" className="btn" onClick={exportBackup}>
             Save
           </button>
-          <button type="button" className="btn btn-ghost" onClick={() => fileRef.current?.click()}>
+          <button type="button" className="btn" onClick={() => fileRef.current?.click()}>
             Restore
           </button>
         </div>
@@ -142,7 +150,7 @@ export function SettingsScreen({ state, settings, update, onBack }: Props) {
 
       <section className="card">
         <h2>Start over</h2>
-        <button type="button" className="btn btn-ghost danger"
+        <button type="button" className="btn danger"
           onClick={() => confirm('Delete all progress and start over?') && update(() => INITIAL_STATE)}>
           Reset
         </button>

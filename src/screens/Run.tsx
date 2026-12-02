@@ -1,15 +1,15 @@
 import { useState } from 'react'
 import { ExerciseAnim } from '../components/ExerciseAnim'
 import { Icon } from '../components/Icon'
+import { SessionStrip, TimerRing } from '../components/Progress'
 import { Sheet } from '../components/Sheet'
 import { Stepper } from '../components/Stepper'
-import { WORKOUTS } from '../data/workouts'
 import { completeSet, giveFeedback, nextStep, setLoad, swapCurrent } from '../lib/actions'
 import { dateKey } from '../lib/dates'
 import { alertDone, formatClock, unlockAudio, useCountdown, useWakeLock } from '../lib/device'
 import type { Need } from '../data/equipment'
-import { cardioStage, exercise, isAvailable, missingAt } from '../lib/plan'
-import { currentLoad, formatWeight } from '../lib/progression'
+import { PHASE_NAME, cardioStage, exercise, isAvailable, missingAt, phaseOf } from '../lib/plan'
+import { currentLoad } from '../lib/progression'
 import type { AppState, Feedback, Step } from '../lib/state'
 
 type Update = (fn: (s: AppState) => AppState) => void
@@ -25,7 +25,6 @@ export function Run({ state, update, onPause, onInfo }: Props) {
   useWakeLock()
   const a = state.active!
   const step = a.steps[a.stepIndex]
-  const workout = WORKOUTS[a.workoutKey as keyof typeof WORKOUTS]
 
   return (
     <main className="screen run">
@@ -33,14 +32,11 @@ export function Run({ state, update, onPause, onInfo }: Props) {
         <button type="button" className="icon-btn" aria-label="Pause workout" onClick={onPause}>
           <Icon name="close" />
         </button>
-        <span className="muted">{workout?.name}</span>
-        <span className="run-count">
+        <SessionStrip steps={a.steps} current={a.stepIndex} />
+        <span className="run-count" aria-label={`Step ${a.stepIndex + 1} of ${a.steps.length}`}>
           {a.stepIndex + 1}<span className="muted">/{a.steps.length}</span>
         </span>
       </header>
-      <div className="progress">
-        <div style={{ width: `${(a.stepIndex / a.steps.length) * 100}%` }} />
-      </div>
 
       {/* Keyed so timers and local UI reset on every new step or swap */}
       <StepView key={`${a.stepIndex}-${step.exerciseId}`} step={step} state={state} update={update} onInfo={onInfo} />
@@ -61,11 +57,14 @@ function StepView({ step, state, update, onInfo }: { step: Step; state: AppState
         <ExerciseAnim id={def.id} />
       </button>
 
-      <section className="run-body">
-        <h1 className="ex-name">{def.name}</h1>
-        {'unavailable' in step && step.unavailable && (
-          <p className="muted small">Instead of {exercise(step.unavailable).name.toLowerCase()}</p>
-        )}
+      <section className={`run-body is-${step.type}`}>
+        <div className="title">
+          <p className="phase-name">{PHASE_NAME[phaseOf(step)]}</p>
+          <h1>{def.name}</h1>
+          {'unavailable' in step && step.unavailable && (
+            <p className="muted small">Instead of {exercise(step.unavailable).name.toLowerCase()}</p>
+          )}
+        </div>
         <div className="tools">
           <button type="button" className="tool" onClick={() => onInfo(def.id)}>
             <Icon name="info" size={18} /> How
@@ -106,29 +105,32 @@ function CardioStep({ step, state, update }: { step: Extract<Step, { type: 'card
 
   return (
     <div className="target">
-      <div className="big-settings">
-        <div>
-          <span className="big">{step.minutes}</span>
-          <span className="muted">min</span>
+      {endsAt === null ? (
+        <div className="stats">
+          <Stat value={step.minutes} label="min" />
         </div>
+      ) : (
+        <TimerRing left={left} total={step.minutes * 60} size={200}>
+          <span className="big">{finished ? 'Done' : formatClock(left)}</span>
+        </TimerRing>
+      )}
+      <div className="settings-chips">
         {settings.map((s) => (
-          <div key={s} className="setting">{s}</div>
+          <span key={s}>{s}</span>
         ))}
       </div>
 
-      {endsAt === null ? (
+      {endsAt === null && (
         <button
           type="button"
-          className="btn btn-ghost btn-block"
+          className="btn btn-block"
           onClick={() => {
             unlockAudio()
             setEndsAt(Date.now() + step.minutes * 60_000)
           }}
         >
-          Start timer
+          <Icon name="play" size={16} /> Start timer
         </button>
-      ) : (
-        <div className="clock">{finished ? 'Time' : formatClock(left)}</div>
       )}
 
       <button type="button" className="btn btn-primary btn-block btn-xl" onClick={() => update((s) => nextStep(s, dateKey()))}>
@@ -160,29 +162,27 @@ function StretchStep({ step, update }: { step: Extract<Step, { type: 'stretch' }
   return (
     <div className="target">
       {endsAt === null ? (
-        <p className="big center">
-          {seconds} <span className="unit">sec{sides > 1 && ' each side'}</span>
-        </p>
+        <div className="stats">
+          <Stat value={seconds} label={sides > 1 ? 'sec each side' : 'sec'} />
+        </div>
       ) : (
-        <>
-          {sides > 1 && <p className="muted center">{side === 0 ? 'Side 1' : 'Side 2'}</p>}
-          <div className="clock">{formatClock(left)}</div>
-        </>
+        <TimerRing left={left} total={seconds} size={200}>
+          <span className="big">{formatClock(left)}</span>
+          {sides > 1 && <span className="label">Side {side + 1}</span>}
+        </TimerRing>
       )}
 
-      {!finished && (
-        endsAt === null && (
-          <button
-            type="button"
-            className="btn btn-ghost btn-block"
-            onClick={() => {
-              unlockAudio()
-              setEndsAt(Date.now() + seconds * 1000)
-            }}
-          >
-            Start
-          </button>
-        )
+      {!finished && endsAt === null && (
+        <button
+          type="button"
+          className="btn btn-block"
+          onClick={() => {
+            unlockAudio()
+            setEndsAt(Date.now() + seconds * 1000)
+          }}
+        >
+          <Icon name="play" size={16} /> Start timer
+        </button>
       )}
 
       <button type="button" className="btn btn-primary btn-block btn-xl" onClick={() => update((s) => nextStep(s, dateKey()))}>
@@ -196,7 +196,7 @@ function StrengthStep({ step, state, update }: { step: Extract<Step, { type: 'st
   const def = exercise(step.exerciseId)
   const load = currentLoad(def, state.loads[def.id])
   const setIndex = state.active!.setIndex
-  const [restEndsAt, setRestEndsAt] = useState<number | null>(null)
+  const [rest, setRest] = useState<{ endsAt: number; total: number } | null>(null)
   const [editWeight, setEditWeight] = useState(false)
 
   if (def.kind === 'weighted' && load.weight === undefined) {
@@ -208,51 +208,53 @@ function StrengthStep({ step, state, update }: { step: Extract<Step, { type: 'st
     return <FeedbackPicker onPick={(fb) => update((s) => giveFeedback(s, fb, dateKey()))} />
   }
 
-  const target = def.kind === 'hold' ? `${load.seconds} sec`
-    : `${load.reps} reps` + (def.kind === 'weighted' && load.weight !== undefined ? `, ${formatWeight(def, load.weight)}` : '')
-  const rest = 'rest' in def ? def.rest : 60
+  const restSeconds = 'rest' in def ? def.rest : 60
   const doneSet = () => {
     unlockAudio()
     update(completeSet)
-    if (setIndex + 1 < step.sets) setRestEndsAt(Date.now() + rest * 1000)
+    if (setIndex + 1 < step.sets) setRest({ endsAt: Date.now() + restSeconds * 1000, total: restSeconds })
   }
 
   return (
     <div className="target">
-      <ol className="sets" aria-label={`Set ${setIndex + 1} of ${step.sets}`}>
+      <div className="stats">
+        {def.kind === 'hold' ? <Stat value={load.seconds!} label="sec hold" /> : <Stat value={load.reps!} label="reps" />}
+        {def.kind === 'weighted' && load.weight !== undefined && (
+          <button type="button" className="stat" aria-expanded={editWeight} onClick={() => setEditWeight((v) => !v)}>
+            <span className="big">{load.weight}</span>
+            <span className="label">{def.perHand ? 'kg each hand' : 'kg'}</span>
+            <Icon name="edit" size={16} />
+          </button>
+        )}
+      </div>
+      {def.kind === 'weighted' && load.weight !== undefined && editWeight && (
+        <Stepper value={load.weight} step={def.step} min={def.min} suffix="kg"
+          onChange={(weight) => update((s) => setLoad(s, def.id, { weight }))} />
+      )}
+
+      <ol className="set-dots" aria-label={`Set ${setIndex + 1} of ${step.sets}`}>
         {Array.from({ length: step.sets }, (_, i) => (
           <li key={i} className={i < setIndex ? 'done' : i === setIndex ? 'now' : ''}>
-            <span>Set {i + 1}</span>
-            {i === setIndex ? <strong>{target}</strong> : <span>{target}</span>}
+            {i < setIndex ? <Icon name="check" size={16} /> : i + 1}
           </li>
         ))}
       </ol>
-      {def.kind === 'hold' && <HoldTimer seconds={load.seconds!} onDone={doneSet} />}
 
-      {def.kind === 'weighted' && load.weight !== undefined && (
-        <div className="center">
-          <button type="button" className="weight-line" onClick={() => setEditWeight((v) => !v)}>
-            {formatWeight(def, load.weight)} <span className="muted small">edit</span>
-          </button>
-          {editWeight && (
-            <Stepper value={load.weight} step={def.step} min={def.min} suffix="kg"
-              onChange={(weight) => update((s) => setLoad(s, def.id, { weight }))} />
-          )}
-        </div>
-      )}
-
-      {def.kind !== 'hold' && (
+      {def.kind === 'hold' ? (
+        <HoldTimer seconds={load.seconds!} onDone={doneSet} />
+      ) : (
         <button type="button" className="btn btn-primary btn-block btn-xl" onClick={doneSet}>
           Done with set {setIndex + 1}
         </button>
       )}
 
-      {restEndsAt !== null && (
+      {rest !== null && (
         <RestOverlay
-          endsAt={restEndsAt}
+          endsAt={rest.endsAt}
+          total={rest.total}
           next={`Set ${setIndex + 1} of ${step.sets}`}
-          onAdd={() => setRestEndsAt((t) => (t ?? Date.now()) + 15_000)}
-          onClose={() => setRestEndsAt(null)}
+          onAdd={() => setRest((r) => r && { endsAt: r.endsAt + 15_000, total: r.total + 15 })}
+          onClose={() => setRest(null)}
         />
       )}
     </div>
@@ -265,8 +267,10 @@ function FirstWeight({ start, step, min, perHand, reps, onPick }: {
   const [weight, setWeight] = useState(start)
   return (
     <div className="target first-weight">
-      <h2 className="center">Pick a light weight</h2>
-      <p className="muted center">One you could lift 15 times. You'll do {reps}.</p>
+      <div className="center">
+        <h2>Pick a light weight</h2>
+        <p className="muted">One you could lift 15 times. You'll do {reps}.</p>
+      </div>
       <Stepper value={weight} step={step} min={min} suffix={perHand ? 'kg each hand' : 'kg'} onChange={setWeight} />
       <button type="button" className="btn btn-primary btn-block btn-xl" onClick={() => onPick(weight)}>
         Use {weight} kg
@@ -282,42 +286,60 @@ function HoldTimer({ seconds, onDone }: { seconds: number; onDone: () => void })
     setEndsAt(null)
     onDone()
   })
-  return (
-    <>
-      <p className="big center">
-        {endsAt === null ? seconds : left} <span className="unit">sec</span>
-      </p>
-      {endsAt === null ? (
-        <button type="button" className="btn btn-primary btn-block btn-xl" onClick={() => { unlockAudio(); setEndsAt(Date.now() + seconds * 1000) }}>
-          Start
-        </button>
-      ) : (
-        <button type="button" className="btn btn-ghost btn-block" onClick={() => { setEndsAt(null); onDone() }}>
+  return endsAt === null ? (
+    <button type="button" className="btn btn-primary btn-block btn-xl" onClick={() => { unlockAudio(); setEndsAt(Date.now() + seconds * 1000) }}>
+      <Icon name="play" size={16} /> Start hold
+    </button>
+  ) : (
+    <div className="overlay is-strength" role="dialog" aria-label="Hold">
+      <TimerRing left={left} total={seconds} size={240}>
+        <span className="big">{formatClock(left)}</span>
+        <span className="label">Hold</span>
+      </TimerRing>
+      <div className="row">
+        <button type="button" className="btn btn-xl" onClick={() => { setEndsAt(null); onDone() }}>
           Stop
         </button>
-      )}
-    </>
+      </div>
+    </div>
   )
 }
 
-function RestOverlay({ endsAt, next, onAdd, onClose }: { endsAt: number; next: string; onAdd: () => void; onClose: () => void }) {
+function RestOverlay({ endsAt, total, next, onAdd, onClose }: {
+  endsAt: number
+  total: number
+  next: string
+  onAdd: () => void
+  onClose: () => void
+}) {
   const left = useCountdown(endsAt, () => {
     alertDone()
     onClose()
   })
   return (
-    <div className="rest" role="dialog" aria-label="Rest">
-      <p className="muted">Rest</p>
-      <p className="clock">{formatClock(left)}</p>
+    <div className="overlay is-strength" role="dialog" aria-label="Rest">
+      <TimerRing left={left} total={total} size={240}>
+        <span className="big">{formatClock(left)}</span>
+        <span className="label">Rest</span>
+      </TimerRing>
       <p className="muted">Next: {next}</p>
       <div className="row">
-        <button type="button" className="btn btn-ghost" onClick={onAdd}>
-          +15s
+        <button type="button" className="btn btn-xl" onClick={onAdd}>
+          +15 sec
         </button>
-        <button type="button" className="btn btn-primary" onClick={onClose}>
-          Go
+        <button type="button" className="btn btn-primary btn-xl" onClick={onClose}>
+          Skip rest
         </button>
       </div>
+    </div>
+  )
+}
+
+function Stat({ value, label }: { value: number; label: string }) {
+  return (
+    <div className="stat">
+      <span className="big">{value}</span>
+      <span className="label">{label}</span>
     </div>
   )
 }
@@ -331,10 +353,10 @@ const FEEDBACK: { fb: Feedback; label: string }[] = [
 function FeedbackPicker({ onPick }: { onPick: (fb: Feedback) => void }) {
   return (
     <div className="target">
-      <h2 className="center">How was it?</h2>
+      <h2 className="center">How did that feel?</h2>
       <div className="feedback">
         {FEEDBACK.map(({ fb, label }) => (
-          <button key={fb} type="button" className={`btn fb-${fb}`} onClick={() => onPick(fb)}>
+          <button key={fb} type="button" className={`btn btn-xl fb-${fb}`} onClick={() => onPick(fb)}>
             {label}
           </button>
         ))}

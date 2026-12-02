@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { Icon } from '../components/Icon'
 import { PlacePicker } from '../components/Pickers'
+import { Bars, SessionStrip } from '../components/Progress'
 import { StepList } from '../components/StepList'
 import { DAY_LONG, DAY_SHORT, dateKey, nextGymDay, relativeDayName } from '../lib/dates'
-import { MAX_STAGE, estimateMinutes, progressOn, stageFor } from '../lib/plan'
+import { estimateMinutes, progressOn, stageFor } from '../lib/plan'
 import { previewSession, upcomingDays, type PlannedDay } from '../lib/schedule'
 import type { AppState, Place, Settings } from '../lib/state'
 import { WORKOUTS } from '../data/workouts'
@@ -22,14 +23,14 @@ type Props = {
 export function Today({ state, settings, onStart, onResume, onFinishActive, onDiscard, onSettings, onInfo }: Props) {
   const [now] = useState(() => new Date())
   const [selected, setSelected] = useState(0)
-  // Asked every time: nothing is picked until the user taps Gym or Home.
-  const [place, setPlace] = useState<Place | null>(null)
+  // Opens on wherever the last workout was, so the list shows straight away.
+  const [place, setPlace] = useState<Place>(state.lastPlace ?? 'gym')
   const week = upcomingDays(state, settings, now)
   const day = week[selected]
-  const dateLabel = now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' })
+  const dateLabel = now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
 
   return (
-    <main className="screen">
+    <main className="screen today">
       <header className="topbar">
         <p className="muted">{dateLabel}</p>
         <button type="button" className="icon-btn" aria-label="Settings" onClick={onSettings}>
@@ -42,10 +43,10 @@ export function Today({ state, settings, onStart, onResume, onFinishActive, onDi
       {selected === 0 && state.active ? (
         <ActiveSession state={state} onResume={onResume} onFinish={onFinishActive} onDiscard={onDiscard} onInfo={onInfo} />
       ) : day.status === 'rest' && selected > 0 ? (
-        <section className="card title">
-          <h1>Rest</h1>
-          <p className="muted">Walk, sleep, eat protein.</p>
-        </section>
+        <div className="title">
+          <h1>Rest day</h1>
+          <p className="lead muted">Walk, sleep, eat protein.</p>
+        </div>
       ) : (
         <Plan
           state={state}
@@ -71,39 +72,38 @@ function Plan({ state, settings, offset, now, isToday, note, place, onPlace, onS
   now: Date
   isToday: boolean
   note?: string // shown when today has no session left, above the next one
-  place: Place | null
+  place: Place
   onPlace: (p: Place) => void
   onStart: (place: Place) => void
   onInfo: (id: string) => void
 }) {
-  const { workout, steps } = previewSession(state, settings, offset, place ?? 'gym')
+  const { workout, steps } = previewSession(state, settings, offset, place)
   const stage = stageFor(progressOn(state, dateKey(now)) + offset)
   const nextDay = nextGymDay(settings.days, now)
 
   return (
     <>
-      <section className="card plan">
-        <div className="title">
-          {note && (
-            <p className="note-line">
-              {note === 'Done today' && <Icon name="check" size={18} />} {note}
-              {nextDay !== null && <span className="muted">. Next: {relativeDayName(nextDay, now)}</span>}
-            </p>
-          )}
-          <h1>{workout.name}</h1>
-          <p className="muted">{workout.focus}</p>
-          <div className="pills">
-            <span>{estimateMinutes(steps)} min</span>
-            <span>Stage {stage} of {MAX_STAGE}</span>
-          </div>
-        </div>
+      <div className="title">
+        {note && (
+          <p className="note">
+            {note === 'Done today' && <Icon name="check" size={16} />}
+            {note}{nextDay !== null && `. Next: ${relativeDayName(nextDay, now)}`}
+          </p>
+        )}
+        <h1>{workout.name}</h1>
+        <p className="lead muted">{workout.focus}</p>
+      </div>
 
-        <PlacePicker value={place} onChange={onPlace} />
+      <div className="meta">
+        <span><Icon name="clock" size={16} />{estimateMinutes(steps)} min</span>
+        <span><Bars level={stage} />Stage {stage}</span>
+      </div>
+      <SessionStrip steps={steps} />
 
-        {place && <StepList steps={steps} state={state} onInfo={onInfo} />}
-      </section>
+      <PlacePicker value={place} onChange={onPlace} />
+      <StepList steps={steps} state={state} onInfo={onInfo} />
 
-      {place && isToday && (
+      {isToday && (
         <footer className="actions">
           <button type="button" className="btn btn-primary btn-block btn-xl" onClick={() => onStart(place)}>
             Start
@@ -131,7 +131,7 @@ function WeekStrip({ week, selected, onSelect }: {
           onClick={() => onSelect(i)}
         >
           <span className="small">{DAY_SHORT[day.date.getDay()].slice(0, 2)}</span>
-          <strong>{day.date.getDate()}</strong>
+          <span className="date">{day.date.getDate()}</span>
           <span className="mark" aria-hidden />
         </button>
       ))}
@@ -152,24 +152,23 @@ function ActiveSession({ state, onResume, onFinish, onDiscard, onInfo }: {
   const startedDay = DAY_LONG[new Date(`${a.date}T00:00`).getDay()]
   return (
     <>
-      <section className="card plan">
-        <div className="title">
-          <p className="muted">{startedToday ? 'Paused' : `Unfinished from ${startedDay}`}</p>
-          <h1>{workout?.name ?? 'Workout'}</h1>
-          <p className="muted">
-            {a.place === 'home' ? 'Home' : 'Gym'}, step {a.stepIndex + 1} of {a.steps.length}
-          </p>
-        </div>
-        <StepList steps={a.steps} state={state} current={a.stepIndex} onInfo={onInfo} />
-      </section>
+      <div className="title">
+        <p className="note">{startedToday ? 'Paused' : `Unfinished from ${startedDay}`}</p>
+        <h1>{workout?.name ?? 'Workout'}</h1>
+        <p className="lead muted">
+          {a.place === 'home' ? 'Home' : 'Gym'}, step {a.stepIndex + 1} of {a.steps.length}
+        </p>
+      </div>
+      <SessionStrip steps={a.steps} current={a.stepIndex} />
+      <StepList steps={a.steps} state={state} current={a.stepIndex} onInfo={onInfo} />
       <footer className="actions">
         <div className="row">
-          <button type="button" className="btn btn-ghost" onClick={onFinish}>
+          <button type="button" className="btn" onClick={onFinish}>
             Mark done
           </button>
           <button
             type="button"
-            className="btn btn-ghost danger"
+            className="btn danger"
             onClick={() => confirm('Discard this workout? It will not count.') && onDiscard()}
           >
             Discard

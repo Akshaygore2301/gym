@@ -1,11 +1,11 @@
 import { EXERCISES } from '../data/exercises'
 import { rotationFor, type Slot, type Workout } from '../data/workouts'
 import { ALL_NEEDS, type Need } from '../data/equipment'
-import type { AppState, Level, Place, Settings, Step } from './state'
+import type { AppState, Body, Experience, Place, Settings, Step } from './state'
 
 // The difficulty ladder. More volume pays off over months, and most dropouts happen in
 // the first month. So everyone starts with fewer exercises and less cardio and climbs a
-// stage every 6 sessions; the level only sets where on the ladder you start.
+// stage every 6 sessions; experience only sets where on the ladder you start.
 // Every exercise is 3 sets at every stage. Index = stage - 1.
 export const SESSIONS_PER_STAGE = 6
 export const MAX_STAGE = 4
@@ -16,11 +16,27 @@ const WARMUP = [5, 8, 10, 10]
 const FINISHER = [10, 12, 15, 20]
 const CARDIO_DAY = [20, 25, 35, 45]
 
-export const LEVEL_START: Record<Level, number> = {
-  beginner: 0,
-  intermediate: 2 * SESSIONS_PER_STAGE,
-  advanced: 3 * SESSIONS_PER_STAGE,
+// People coming back regain strength faster than they first built it, but most dropouts
+// happen while ramping up, so they start at stage 2 rather than where they left off.
+export const EXPERIENCE_START: Record<Experience, number> = {
+  new: 0,
+  returning: SESSIONS_PER_STAGE,
+  under1: 2 * SESSIONS_PER_STAGE,
+  over1: 3 * SESSIONS_PER_STAGE,
 }
+
+// Untrained people gain most from hitting each muscle 3 times a week, trained people
+// from twice a week (Rhea 2003): 3 full-body days, or 4 upper/lower days.
+export function defaultDays(experience: Experience): number[] {
+  return experience === 'new' || experience === 'returning' ? [1, 3, 5] : [1, 2, 4, 5]
+}
+
+export const bmi = ({ kg, cm }: Body) => kg / (cm / 100) ** 2
+// Landings load the joints more in heavier bodies, so from the WHO obesity line (BMI 30)
+// nothing in the plan jumps.
+export const lowImpact = (settings: Settings) => !!settings.body && bmi(settings.body) >= 30
+// Underweight: no fat-burn finisher.
+export const underweight = (settings: Settings) => !!settings.body && bmi(settings.body) < 18.5
 // A break this long steps back one stage, so coming back feels doable.
 const BREAK_DAYS = 14
 
@@ -46,9 +62,9 @@ export function nextWorkout(state: AppState, settings: Settings): Workout {
 }
 
 // The planned exercise for a slot at this stage, before any user swap.
-export function plannedId(slot: Slot, stage: number): string {
+export function plannedId(slot: Slot, stage: number, noJumps = false): string {
   if (stage <= 2 && slot.easy) return slot.easy
-  if (stage >= MAX_STAGE && slot.hard) return slot.hard
+  if (stage >= MAX_STAGE && slot.hard && !(noJumps && exercise(slot.hard).jumps)) return slot.hard
   return slot.id
 }
 
@@ -63,6 +79,7 @@ export function buildSteps(workout: Workout, state: AppState, settings: Settings
   const progress = state.progress
   const i = stageFor(progress) - 1
   const missing = missingAt(place, settings)
+  const noJumps = lowImpact(settings)
 
   const pick = (id: string) => {
     const exerciseId = resolveAvailable(id, missing)
@@ -76,7 +93,7 @@ export function buildSteps(workout: Workout, state: AppState, settings: Settings
   const used = new Set<string>()
   const strength: Extract<Step, { type: 'strength' }>[] = []
   for (const slot of (place === 'home' ? workout.home : workout.slots).slice(0, EXERCISE_COUNT[i])) {
-    const baseId = plannedId(slot, i + 1)
+    const baseId = plannedId(slot, i + 1, noJumps)
     const step = { type: 'strength' as const, baseId, sets: SETS, ...pick(state.swaps[baseId] ?? baseId) }
     if (used.has(step.exerciseId)) continue
     used.add(step.exerciseId)
@@ -88,7 +105,7 @@ export function buildSteps(workout: Workout, state: AppState, settings: Settings
     .map((slot) => ({ type: 'stretch', exerciseId: slot.id }))
 
   let finishers = GYM_FINISHERS
-  if (place === 'home') finishers = i < 2 ? [HOME_EASY_CARDIO] : HOME_FINISHERS
+  if (place === 'home') finishers = i < 2 || noJumps ? [HOME_EASY_CARDIO] : HOME_FINISHERS
   // The stairmill is hard, so it joins the rotation from stage 3.
   else if (i >= 2) finishers = [...GYM_FINISHERS, 'Step_Mill']
   const warmupId = place === 'home' ? HOME_EASY_CARDIO : 'Walking_Treadmill'
@@ -100,21 +117,26 @@ export function buildSteps(workout: Workout, state: AppState, settings: Settings
   return [
     cardio(warmupId, 'warmup', WARMUP[i]),
     ...strength,
-    cardio(finishers[n % finishers.length], 'finisher', FINISHER[i]),
+    ...(underweight(settings) ? [] : [cardio(finishers[n % finishers.length], 'finisher', FINISHER[i])]),
     ...stretches,
   ]
 }
 
-// Rough duration: cardio time, about 2.5 minutes per strength set including rest,
-// and each stretch hold plus a little time to get into position.
+// Rough duration of one step: cardio time, about 2.5 minutes per strength set including
+// rest, and each stretch hold plus a little time to get into position.
+export function stepMinutes(s: Step): number {
+  if (s.type === 'cardio') return s.minutes
+  if (s.type === 'strength') return s.sets * 2.5
+  const def = exercise(s.exerciseId)
+  return def.kind === 'stretch' ? ((def.perSide ? 2 : 1) * def.seconds) / 60 + 0.25 : 1
+}
+
+// The part of the workout a step belongs to.
+export const PHASE_NAME = { warmup: 'Warm-up', main: 'Cardio', finisher: 'Finisher', strength: 'Strength', stretch: 'Cool-down' }
+export const phaseOf = (s: Step): keyof typeof PHASE_NAME => (s.type === 'cardio' ? s.role : s.type)
+
 export function estimateMinutes(steps: Step[]): number {
-  const minutesFor = (s: Step) => {
-    if (s.type === 'cardio') return s.minutes
-    if (s.type === 'strength') return s.sets * 2.5
-    const def = exercise(s.exerciseId)
-    return def.kind === 'stretch' ? ((def.perSide ? 2 : 1) * def.seconds) / 60 + 0.25 : 1
-  }
-  return Math.round(steps.reduce((sum, s) => sum + minutesFor(s), 0) / 5) * 5
+  return Math.round(steps.reduce((sum, s) => sum + stepMinutes(s), 0) / 5) * 5
 }
 
 export function isAvailable(id: string, missing: readonly Need[]): boolean {

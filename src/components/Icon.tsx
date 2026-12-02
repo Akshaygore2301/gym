@@ -8,6 +8,9 @@ const PATHS = {
   swap: 'M7 4 4 7l3 3M4 7h13M17 14l3 3-3 3M20 17H7',
   skip: 'M6 5l8 7-8 7M18 5v14',
   check: 'M5 12.5l4.5 4.5L19 7',
+  clock: 'M12 7v5l3 2M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z',
+  play: 'M8 5.5v13l10.5-6.5z',
+  edit: 'M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4',
 } as const
 
 export type IconName = keyof typeof PATHS

@@ -9,6 +9,7 @@ type Base = {
   cue: string
   needs: Need[] // all of these must be available
   swaps: string[] // alternatives, best first
+  jumps?: boolean // has a landing; left out of low-impact plans
 }
 
 export type WeightedDef = Base & {
@@ -553,6 +554,7 @@ const defs: ExerciseDef[] = [
     kind: 'cardio',
     id: 'Star_Jump',
     needs: [],
+    jumps: true,
     name: 'Jumping jacks',
     cue: 'Jump feet wide while raising arms overhead, jump back. Land softly.',
     settings: (stage) => [`${Math.min(20 + stage * 5, 45)}s fast`, `${Math.max(40 - stage * 5, 15)}s easy`],
@@ -580,6 +582,7 @@ const defs: ExerciseDef[] = [
     kind: 'bodyweight',
     id: 'Freehand_Jump_Squat',
     needs: [],
+    jumps: true,
     name: 'Jump squat',
     cue: 'Squat down, jump up explosively, land softly and go straight into the next rep.',
     reps: [8, 15], rest: 60,

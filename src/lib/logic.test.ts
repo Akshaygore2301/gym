@@ -2,20 +2,20 @@ import { describe, expect, it } from 'vitest'
 import { EXERCISES } from '../data/exercises'
 import { WORKOUTS, rotationFor } from '../data/workouts'
 import details from '../data/exercise-details.json'
-import { completeSet, giveFeedback, nextStep, startSession, swapCurrent } from './actions'
+import { completeSet, giveFeedback, nextStep, saveSettings, startSession, swapCurrent } from './actions'
 import { nextGymDay } from './dates'
 import { previewSession, upcomingDays } from './schedule'
-import { buildSteps, nextWorkout, resolveAvailable } from './plan'
+import { buildSteps, defaultDays, nextWorkout, resolveAvailable, stageFor } from './plan'
 import { ALL_NEEDS } from '../data/equipment'
 import { applyFeedback } from './progression'
-import { INITIAL_STATE, type AppState, type Settings } from './state'
+import { INITIAL_STATE, parseState, type AppState, type Settings } from './state'
 
 const legPress = EXERCISES.Leg_Press // reps 8-12, step 5
 const plank = EXERCISES.Plank // 20-60s
 
 const withSettings = (patch: Partial<AppState> = {}): AppState => ({
   ...INITIAL_STATE,
-  settings: { days: [1, 3, 5], level: 'beginner', homeKit: [] },
+  settings: { days: [1, 3, 5], experience: 'new', homeKit: [] },
   ...patch,
 })
 
@@ -131,7 +131,7 @@ describe('dates', () => {
 
 describe('week schedule', () => {
   const tuesday = new Date('2026-10-06T10:00')
-  const settings: Settings = { days: [2, 4, 6], level: 'beginner', homeKit: [] } // Tue, Thu, Sat
+  const settings: Settings = { days: [2, 4, 6], experience: 'new', homeKit: [] } // Tue, Thu, Sat
   const summary = (s: AppState) =>
     upcomingDays(s, settings, tuesday).map((d) =>
       d.offset === undefined ? d.status : previewSession(s, settings, d.offset).workout.key,
@@ -170,7 +170,7 @@ describe('gym equipment', () => {
   })
 
   it('marks replaced steps in the plan, including cardio', () => {
-    const s = withSettings({ settings: { days: [1, 3, 5], level: 'beginner', homeKit: [], missing: ['treadmill', 'leg-press'] } })
+    const s = withSettings({ settings: { days: [1, 3, 5], experience: 'new', homeKit: [], missing: ['treadmill', 'leg-press'] } })
     const steps = buildSteps(WORKOUTS.A, s, s.settings!, 'gym')
     expect(steps[0]).toMatchObject({ exerciseId: 'Elliptical_Trainer', unavailable: 'Walking_Treadmill' })
     expect(steps[1]).toMatchObject({ exerciseId: 'Hack_Squat', unavailable: 'Leg_Press', baseId: 'Leg_Press' })
@@ -190,5 +190,55 @@ describe('gym equipment', () => {
     for (const def of Object.values(EXERCISES)) {
       for (const n of def.needs) expect(ALL_NEEDS, `${def.id} needs ${n}`).toContain(n)
     }
+  })
+})
+
+describe('onboarding answers', () => {
+  const settings = (patch: Partial<Settings> = {}): Settings => ({ days: [1, 3, 5], experience: 'new', homeKit: [], ...patch })
+  const ids = (patch: Partial<Settings>, progress: number, place: 'gym' | 'home' = 'home') => {
+    const s = withSettings({ settings: settings(patch), progress })
+    return buildSteps(WORKOUTS.A, s, s.settings!, place).map((x) => x.exerciseId)
+  }
+
+  it('starts each experience on its own stage', () => {
+    const start = (experience: Settings['experience']) => stageFor(saveSettings(INITIAL_STATE, settings({ experience })).progress)
+    expect([start('new'), start('returning'), start('under1'), start('over1')]).toEqual([1, 2, 3, 4])
+  })
+
+  it('keeps progress when experience is unchanged', () => {
+    const s = saveSettings(withSettings({ progress: 9 }), settings({ body: { kg: 80, cm: 180 } }))
+    expect(s.progress).toBe(9)
+  })
+
+  it('suggests full body for new people and upper/lower for trained ones', () => {
+    expect(defaultDays('new')).toHaveLength(3)
+    expect(defaultDays('returning')).toHaveLength(3)
+    expect(defaultDays('over1')).toHaveLength(4)
+  })
+
+  it('reads old saves with a level', () => {
+    const old = { ...INITIAL_STATE, settings: { days: [1], level: 'intermediate', homeKit: ['bands'] } }
+    expect(parseState(JSON.stringify(old)).settings).toEqual({ days: [1], experience: 'under1', homeKit: ['bands'] })
+    const oldest = { ...INITIAL_STATE, settings: { days: [1] } }
+    expect(parseState(JSON.stringify(oldest)).settings).toEqual({ days: [1], experience: 'new', homeKit: [] })
+  })
+
+  it('leaves out jumping at BMI 30 and over', () => {
+    expect(ids({ homeKit: ['dumbbells'] }, 18)).toContain('Freehand_Jump_Squat')
+    const heavy = ids({ homeKit: ['dumbbells'], body: { kg: 98, cm: 175 } }, 18) // BMI 32
+    expect(heavy).not.toContain('Freehand_Jump_Squat')
+    expect(heavy).not.toContain('Star_Jump')
+    expect(heavy).toContain('Goblet_Squat')
+    expect(heavy).toContain('Step-up_with_Knee_Raise')
+  })
+
+  it('drops the fat-burn finisher when underweight', () => {
+    const s = withSettings({ settings: settings({ body: { kg: 50, cm: 175 } }) }) // BMI 16
+    const roles = buildSteps(WORKOUTS.A, s, s.settings!, 'gym').flatMap((x) => (x.type === 'cardio' ? [x.role] : []))
+    expect(roles).toEqual(['warmup'])
+  })
+
+  it('remembers where the last workout was', () => {
+    expect(startSession(withSettings(), '2026-10-06', 'home').lastPlace).toBe('home')
   })
 })
